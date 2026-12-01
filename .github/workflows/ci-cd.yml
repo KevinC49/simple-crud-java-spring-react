@@ -1,0 +1,72 @@
+name: CI-CD Java React
+
+on:
+  push:
+    branches:
+      - master
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: parcial2-java
+  cancel-in-progress: false
+
+jobs:
+  test:
+    name: Test
+    runs-on: [self-hosted, Linux, X64, parcial2-java]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Validate Docker Compose
+        run: docker compose config --quiet
+
+      - name: Compile backend
+        run: |
+          docker run --rm \
+            --user "$(id -u):$(id -g)" \
+            -e HOME=/tmp \
+            -e GRADLE_USER_HOME=/tmp/.gradle \
+            -v "$PWD/simple-crud-api:/app" \
+            -w /app \
+            eclipse-temurin:8-jdk \
+            bash ./gradlew compileJava --no-daemon
+
+  build:
+    name: Build
+    needs: test
+    runs-on: [self-hosted, Linux, X64, parcial2-java]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Build Docker images
+        run: docker compose build
+
+  deploy:
+    name: Deploy
+    needs: build
+    runs-on: [self-hosted, Linux, X64, parcial2-java]
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Deploy services
+        run: docker compose up -d --no-build
+
+      - name: Verify database
+        run: |
+          docker compose exec -T db pg_isready -U postgres -d simple_crud
+
+      - name: Verify frontend
+        run: |
+          curl --fail --retry 15 --retry-delay 3 --retry-connrefused http://localhost:3001
+
+      - name: Show containers
+        run: docker compose ps
